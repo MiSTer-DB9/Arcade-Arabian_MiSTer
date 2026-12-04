@@ -41,9 +41,10 @@ selector main_sel
     .rom0_cs(rom0_cs), .rom1_cs(rom1_cs), .rom2_cs(rom2_cs), .rom3_cs(rom3_cs)
 );
 
-wire idx6_wr = ioctl_wr & (ioctl_index == 8'd6);
+// index 0 layout (tools/gen_mra.py REGIONS): maincpu 0x00000-0x07FFF, gfx1 0x08000-0x0FFFF, mcu 0x10000-0x107FF
+wire mcu_wr = idx0_wr & (ioctl_addr[24:11] == 14'h0020);
 
-wire idx2_wr = ioctl_wr & (ioctl_index == 8'd2);
+wire gfx_wr = idx0_wr & (ioctl_addr[24:15] == 10'h001);
 
 /////////////////////////////  Shared ROM blocks  /////////////////////////////
 
@@ -60,19 +61,19 @@ eprom_8k rom3 (.ADDR(rom_cpu_a), .CLK(clk_12m), .DATA(rom3_D), .ADDR_DL(ioctl_ad
 dpram_dc #(.widthad_a(11), .width_a(8)) mcu_prog
 (
     .clock_a(clk_12m), .address_a(mcu_rom_a), .data_a(8'd0), .wren_a(1'b0), .q_a(mcu_rom_d),
-    .clock_b(clk_12m), .address_b(ioctl_addr[10:0]), .data_b(ioctl_data), .wren_b(idx6_wr), .q_b()
+    .clock_b(clk_12m), .address_b(ioctl_addr[10:0]), .data_b(ioctl_data), .wren_b(mcu_wr), .q_b()
 );
 
 dpram_dc #(.widthad_a(14), .width_a(8)) gfx_plane_lo
 (
     .clock_a(clk_12m), .address_a(gfx_a), .data_a(8'd0), .wren_a(1'b0), .q_a(gfx_lo_q),
-    .clock_b(clk_12m), .address_b(ioctl_addr[13:0]), .data_b(ioctl_data), .wren_b(idx2_wr & ~ioctl_addr[14]), .q_b()
+    .clock_b(clk_12m), .address_b(ioctl_addr[13:0]), .data_b(ioctl_data), .wren_b(gfx_wr & ~ioctl_addr[14]), .q_b()
 );
 
 dpram_dc #(.widthad_a(14), .width_a(8)) gfx_plane_hi
 (
     .clock_a(clk_12m), .address_a(gfx_a), .data_a(8'd0), .wren_a(1'b0), .q_a(gfx_hi_q),
-    .clock_b(clk_12m), .address_b(ioctl_addr[13:0]), .data_b(ioctl_data), .wren_b(idx2_wr & ioctl_addr[14]), .q_b()
+    .clock_b(clk_12m), .address_b(ioctl_addr[13:0]), .data_b(ioctl_data), .wren_b(gfx_wr & ioctl_addr[14]), .q_b()
 );
 
 /////////////////////////////  Chip pool  /////////////////////////////
@@ -81,8 +82,8 @@ chip_pool_pkg::z80_i_t  z80_0_i;
 chip_pool_pkg::z80_o_t  z80_0_o;
 chip_pool_pkg::mb88_i_t mb88_0_i;
 chip_pool_pkg::mb88_o_t mb88_0_o;
-chip_pool_pkg::ay_i_t   ay_0_i;
-chip_pool_pkg::ayio_o_t ay_0_o;
+chip_pool_pkg::ay8910_i_t ay_0_i;
+chip_pool_pkg::ay8910_o_t ay_0_o;
 
 t80sv_T80s #(.Mode(0), .T2Write(1), .IOWait(1)) z80_0
 (
@@ -105,12 +106,8 @@ mb88 #(.IRQ_AFTER_INSN(1)) mb88_0
     .rom_addr(mb88_0_o.rom_a), .rom_data(mb88_0_i.rom_d)
 );
 
-jt49_bus #(.COMP(3'b010)) ay_0
-(
-    .rst_n(reset), .clk(clk_12m), .clk_en(ay_0_i.ce), .bdir(ay_0_i.bdir), .bc1(ay_0_i.bc1), .din(ay_0_i.din), .sel(1'b1),
-    .dout(ay_0_o.dout), .sound(ay_0_o.sound), .A(ay_0_o.a), .B(ay_0_o.b), .C(ay_0_o.c), .sample(),
-    .IOA_in(ay_0_i.ioa_in), .IOA_out(ay_0_o.ioa_out), .IOB_in(ay_0_i.iob_in), .IOB_out(ay_0_o.iob_out)
-);
+// ay_0: Arabian AY-3-8910 (ay8910sv; default tables = legacy output, 1K loads; port writes only, no read callbacks)
+ay8910sv_fleet ay_0 (.clk(clk_12m), .i(ay_0_i), .o(ay_0_o));
 
 /////////////////////////////  Board RAM pool  /////////////////////////////
 
