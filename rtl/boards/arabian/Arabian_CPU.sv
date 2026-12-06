@@ -227,13 +227,13 @@ always_ff @(posedge clk_12m) begin
 end
 
 localparam int H_TOTAL = 384;
-localparam int V_TOTAL = 264;
+localparam int V_TOTAL = 260;                // IC96 / IC129 cleared at AV14 & AV8 (count 260)
 
 localparam int H_VIS_END  = 256;
 localparam int V_VIS_START = 11;
 localparam int V_VIS_END   = 245;
 localparam int HS_START = 272, HS_END = 304;
-localparam int VS_START = 250, VS_END = 253;
+localparam int VS_START = 252, VS_END = 256;   // IC94: AV8 & AV9 & AV10-13 = lines 252-255
 
 reg [8:0] h_cnt = 9'd0;
 reg [8:0] v_cnt = 9'd0;

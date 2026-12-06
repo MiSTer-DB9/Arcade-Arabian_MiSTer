@@ -15,7 +15,7 @@ class Core(mra_lib.Core):
     RBF = "Arabian"
     DRIVERS = ["arabian.cpp"]
     MACRO_HEADERS = []
-    CLK_HZ, FRAME_HZ = 12_000_000, 6_000_000 / (384 * 264)   # CLK_12M (hiscore clock); 6 MHz pixel, 384 x 264
+    CLK_HZ, FRAME_HZ = 12_000_000, 6_000_000 / (384 * 260)   # CLK_12M (hiscore clock); 6 MHz pixel, 384 x 260
     ART_NATIVE = (256, 234)                                    # visible H 0-255, V 11-244
     REGIONS = {                                                # index 0 layout (arabian_dispatcher.sv)
         "maincpu": (0x00000, 0x8000),                          # rom0-3, 4 x 8 KB
