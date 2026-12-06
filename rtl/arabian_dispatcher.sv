@@ -33,13 +33,7 @@ module arabian_dispatcher
     input                hs_write
 );
 
-wire rom0_cs, rom1_cs, rom2_cs, rom3_cs;
 wire idx0_wr = ioctl_wr & (ioctl_index == 8'd0);
-selector main_sel
-(
-    .ioctl_addr(ioctl_addr),
-    .rom0_cs(rom0_cs), .rom1_cs(rom1_cs), .rom2_cs(rom2_cs), .rom3_cs(rom3_cs)
-);
 
 // index 0 layout (tools/gen_mra.py REGIONS): maincpu 0x00000-0x07FFF, gfx1 0x08000-0x0FFFF, mcu 0x10000-0x107FF
 wire mcu_wr = idx0_wr & (ioctl_addr[24:11] == 14'h0020);
@@ -53,10 +47,12 @@ wire [10:0] mcu_rom_a;
 wire [13:0] gfx_a;
 wire  [7:0] rom0_D, rom1_D, rom2_D, rom3_D, mcu_rom_d, gfx_lo_q, gfx_hi_q;
 
-eprom_8k rom0 (.ADDR(rom_cpu_a), .CLK(clk_12m), .DATA(rom0_D), .ADDR_DL(ioctl_addr), .CLK_DL(clk_12m), .DATA_IN(ioctl_data), .CS_DL(rom0_cs & idx0_wr), .WR(ioctl_wr));
-eprom_8k rom1 (.ADDR(rom_cpu_a), .CLK(clk_12m), .DATA(rom1_D), .ADDR_DL(ioctl_addr), .CLK_DL(clk_12m), .DATA_IN(ioctl_data), .CS_DL(rom1_cs & idx0_wr), .WR(ioctl_wr));
-eprom_8k rom2 (.ADDR(rom_cpu_a), .CLK(clk_12m), .DATA(rom2_D), .ADDR_DL(ioctl_addr), .CLK_DL(clk_12m), .DATA_IN(ioctl_data), .CS_DL(rom2_cs & idx0_wr), .WR(ioctl_wr));
-eprom_8k rom3 (.ADDR(rom_cpu_a), .CLK(clk_12m), .DATA(rom3_D), .ADDR_DL(ioctl_addr), .CLK_DL(clk_12m), .DATA_IN(ioctl_data), .CS_DL(rom3_cs & idx0_wr), .WR(ioctl_wr));
+// main CPU ROMs: index 0 0x0000-0x7FFF, one 8 KB block each, block = ioctl_addr[14:13]
+wire cpu_rom_dl = idx0_wr & (ioctl_addr[24:15] == 10'd0);
+dpram_dc #(.widthad_a(13)) rom0 (.clock_a(clk_12m), .address_a(rom_cpu_a), .q_a(rom0_D), .clock_b(clk_12m), .address_b(ioctl_addr[12:0]), .data_b(ioctl_data), .wren_b(cpu_rom_dl & (ioctl_addr[14:13] == 2'd0)));
+dpram_dc #(.widthad_a(13)) rom1 (.clock_a(clk_12m), .address_a(rom_cpu_a), .q_a(rom1_D), .clock_b(clk_12m), .address_b(ioctl_addr[12:0]), .data_b(ioctl_data), .wren_b(cpu_rom_dl & (ioctl_addr[14:13] == 2'd1)));
+dpram_dc #(.widthad_a(13)) rom2 (.clock_a(clk_12m), .address_a(rom_cpu_a), .q_a(rom2_D), .clock_b(clk_12m), .address_b(ioctl_addr[12:0]), .data_b(ioctl_data), .wren_b(cpu_rom_dl & (ioctl_addr[14:13] == 2'd2)));
+dpram_dc #(.widthad_a(13)) rom3 (.clock_a(clk_12m), .address_a(rom_cpu_a), .q_a(rom3_D), .clock_b(clk_12m), .address_b(ioctl_addr[12:0]), .data_b(ioctl_data), .wren_b(cpu_rom_dl & (ioctl_addr[14:13] == 2'd3)));
 
 dpram_dc #(.widthad_a(11), .width_a(8)) mcu_prog
 (
