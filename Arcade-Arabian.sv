@@ -1,8 +1,9 @@
 //============================================================================
 //
-// Arabian for MiSTer
+//  Arabian: arcade hardware for MiSTer
 // Copyright (C) 2026 Rodimus
-// Based on Tutankham core structure
+//
+//  Top level from the RodimusCoresMaster template (Konami82 / Pac-Man lineage, MikeJ / Sorgelig)
 //
 //  Permission is hereby granted, free of charge, to any person obtaining a
 //  copy of this software and associated documentation files (the "Software"),
@@ -191,6 +192,34 @@ module emu
 	input         OSD_STATUS
 );
 
+wire         CLK_40M;                   // video, artwork, DDR3
+wire         CLK_12M;                   // board master clock (CLK_SYS)
+wire         locked;
+wire [127:0] status;
+wire   [1:0] buttons;
+wire         forced_scandoubler;
+wire  [10:0] ps2_key;
+
+wire         ioctl_download;
+wire         ioctl_upload;
+wire         ioctl_upload_req;
+wire   [7:0] ioctl_index;
+wire         ioctl_wr;
+wire  [26:0] ioctl_addr27;
+wire  [24:0] ioctl_addr = ioctl_addr27[24:0];
+wire   [7:0] ioctl_dout;
+wire   [7:0] ioctl_din;
+
+wire  [15:0] joystick_0, joystick_1, joystick_2, joystick_3;
+wire  [15:0] joystick_r_analog_0, joystick_r_analog_1, joystick_r_analog_2, joystick_r_analog_3;
+
+wire  [21:0] gamma_bus;
+wire         direct_video;
+wire         video_rotated;
+
+wire         pause_cpu;
+wire         hblank, vblank;
+
 assign ADC_BUS  = 'Z;
 // [MiSTer-DB9 BEGIN] - DB9/SNAC8 support: USER_PP driven by wrapper; USER_OUT driven by joydb (USER_OUT_DRIVE) below
 assign USER_PP = USER_PP_DRIVE;
@@ -218,6 +247,37 @@ assign LED_POWER = 0;
 assign LED_USER  = ioctl_download;
 assign BUTTONS = 0;
 
+/////////////////////////////  Game-ID block (MRA index 1)  /////////////////////////////
+
+reg [7:0] game_var    = 8'd0;
+reg [7:0] game_flags  = 8'h90;
+reg [7:0] core_byte   = 8'd0;
+reg [7:0] game_flags2 = 8'd0;
+localparam int    NP     = 8;                  // input port slots: tools/gen_mra.py PORT_SLOTS = 8
+localparam [24:0] DIP_AT = 25'd4 + NP[24:0];   // game-ID block: idle bytes at 4, then DIP selects, input map, core bytes
+localparam [24:0] MAP_AT = DIP_AT + NP[24:0];
+localparam [24:0] CFG_AT = MAP_AT + {NP[21:0], 3'b000};
+reg [6:0] in_map[NP*8];
+reg [7:0] port_idle[8] = '{8'hFF,8'hFF,8'hFF,8'hFF,8'hFF,8'h00,8'hFF,8'hFF};
+reg [7:0] port_dip[8]  = '{8'h80,8'h80,8'h80,8'h80,8'h80,8'h80,8'h80,8'h80};
+wire [5:0] map_idx  = ioctl_addr[5:0] - MAP_AT[5:0];
+wire [2:0] idle_idx = ioctl_addr[2:0] - 3'd4;
+wire [2:0] dip_idx  = ioctl_addr[2:0] - DIP_AT[2:0];
+
+always @(posedge CLK_12M) begin
+    if (ioctl_wr && ioctl_index == 8'd1) begin
+        if (ioctl_addr == 25'd0) game_var    <= ioctl_dout;
+        if (ioctl_addr == 25'd1) game_flags  <= ioctl_dout;
+        if (ioctl_addr == 25'd2) core_byte   <= ioctl_dout;
+        if (ioctl_addr == 25'd3) game_flags2 <= ioctl_dout;
+        if (ioctl_addr >= 25'd4  && ioctl_addr < DIP_AT) port_idle[idle_idx] <= ioctl_dout;
+        if (ioctl_addr >= DIP_AT && ioctl_addr < MAP_AT) port_dip[dip_idx]   <= ioctl_dout;
+        if (ioctl_addr >= MAP_AT && ioctl_addr < CFG_AT) in_map[map_idx] <= ioctl_dout[6:0];
+    end
+end
+
+/////////////////////////////  OSD / HPS  /////////////////////////////
+
 wire [1:0] ar = status[14:13];
 
 wire        art_fb;
@@ -232,8 +292,7 @@ localparam CONF_STR = {
 	"P1,Video Options;",
 	"P1ODE,Aspect Ratio,Original,Full screen,[ARC1],[ARC2];",
 	"P1OC,Orientation,Vert,Horz;",
-	"P1OB,HDMI Flip,Off,On;",
-	"P1OM,CRT Flip,Off,On;",
+	"P1OM,Flip Screen,Off,On;",
 	"P1OFH,Scandoubler Fx,None,HQ2x,CRT 25%,CRT 50%,CRT 75%;",
 	"-;",
 	"P2,Pause Options;",
@@ -264,59 +323,6 @@ localparam CONF_STR = {
 	"jn,A,B,X,Y,Select,Start,R,L;",
 	"V,v",`BUILD_DATE
 };
-
-wire        forced_scandoubler;
-wire  [1:0] buttons;
-wire [127:0] status;
-wire [10:0] ps2_key;
-
-wire        ioctl_download;
-wire        ioctl_upload;
-wire        ioctl_upload_req;
-wire  [7:0] ioctl_index;
-wire        ioctl_wr;
-wire [26:0] ioctl_addr27;
-wire [24:0] ioctl_addr = ioctl_addr27[24:0];
-wire  [7:0] ioctl_dout;
-wire  [7:0] ioctl_din;
-
-wire [15:0] joystick_0, joystick_1, joystick_2, joystick_3;
-wire [15:0] joystick_r_analog_0, joystick_r_analog_1, joystick_r_analog_2, joystick_r_analog_3;
-
-wire CLK_40M;
-wire CLK_12M;
-wire locked;
-
-reg [7:0] game_var    = 8'd0;
-reg [7:0] game_flags  = 8'h90;
-reg [7:0] core_byte   = 8'd0;
-reg [7:0] game_flags2 = 8'd0;
-localparam int    NP     = 8;                  // input port slots: tools/gen_mra.py PORT_SLOTS = 8
-localparam [24:0] DIP_AT = 25'd4 + NP[24:0];   // game-ID block: idle bytes at 4, then DIP selects, input map, core bytes
-localparam [24:0] MAP_AT = DIP_AT + NP[24:0];
-localparam [24:0] CFG_AT = MAP_AT + {NP[21:0], 3'b000};
-reg [6:0] in_map[NP*8];
-reg [7:0] port_idle[8] = '{8'hFF,8'hFF,8'hFF,8'hFF,8'hFF,8'h00,8'hFF,8'hFF};
-reg [7:0] port_dip[8]  = '{8'h80,8'h80,8'h80,8'h80,8'h80,8'h80,8'h80,8'h80};
-wire [5:0] map_idx  = ioctl_addr[5:0] - MAP_AT[5:0];
-wire [2:0] idle_idx = ioctl_addr[2:0] - 3'd4;
-wire [2:0] dip_idx  = ioctl_addr[2:0] - DIP_AT[2:0];
-
-always @(posedge CLK_12M) begin
-    if (ioctl_wr && ioctl_index == 8'd1) begin
-        if (ioctl_addr == 25'd0) game_var    <= ioctl_dout;
-        if (ioctl_addr == 25'd1) game_flags  <= ioctl_dout;
-        if (ioctl_addr == 25'd2) core_byte   <= ioctl_dout;
-        if (ioctl_addr == 25'd3) game_flags2 <= ioctl_dout;
-        if (ioctl_addr >= 25'd4  && ioctl_addr < DIP_AT) port_idle[idle_idx] <= ioctl_dout;
-        if (ioctl_addr >= DIP_AT && ioctl_addr < MAP_AT) port_dip[dip_idx]   <= ioctl_dout;
-        if (ioctl_addr >= MAP_AT && ioctl_addr < CFG_AT) in_map[map_idx] <= ioctl_dout[6:0];
-    end
-end
-
-wire [21:0] gamma_bus;
-wire        direct_video;
-wire        video_rotated;
 
 // [MiSTer-DB9 BEGIN] - DB9/SNAC8 support: joydb wrapper
 wire         CLK_JOY = CLK_50M;                 // Assign clock between 40-50Mhz
@@ -451,6 +457,8 @@ assign joystick_0 = joydb_1ena ? (OSD_STATUS ? 16'b0 : joydb_1_mapped) : joystic
 assign joystick_1 = joydb_2ena ? (OSD_STATUS ? 16'b0 : joydb_2_mapped) : joydb_1ena ? joystick_0_USB : joystick_1_USB;
 // [MiSTer-DB9-Pro END]
 
+/////////////////////////////  Clocks / reset  /////////////////////////////
+
 pll pll
 (
     .refclk(CLK_50M),
@@ -464,8 +472,7 @@ assign CLK_VIDEO = CLK_40M;
 
 wire reset = RESET | status[0] | buttons[1] | ioctl_download;
 
-wire pause_cpu;
-wire hblank, vblank;
+/////////////////////////////  Controls  /////////////////////////////
 
 wire [12:0] kb;
 /* verilator lint_off PINCONNECTEMPTY */
@@ -561,6 +568,86 @@ ctl_port_map #(.NP(NP), .IDW(7), .BASE_MODE(1)) port_map
 	.dip_bytes(dip_bytes_flat), .dip_bit({NP*24{1'b0}}), .ctl(ctl), .ovr_mask({NP*8{1'b0}}), .ovr_val({NP*8{1'b0}}),
 	.ports(in_ports)
 );
+
+/////////////////////////////  Board  /////////////////////////////
+
+wire [15:0] hs_address;
+wire  [7:0] hs_data_in;
+wire  [7:0] hs_data_out;
+wire        hs_write_enable;
+wire        hs_access_read;
+wire        hs_access_write;
+wire        hs_pause;
+wire        hs_configured;
+wire        hs_access = hs_access_read | hs_access_write;
+
+wire        hs, vs;
+wire  [7:0] r, g, b;
+wire        bd_ce;
+
+arabian_dispatcher board
+(
+	.reset(~reset),
+	.clk_12m(CLK_12M),
+	.pause(pause_cpu),
+	.crt_flip(status[22]),                     // Flip Screen: the board mirrors its own scanout (XOR the game's flip)
+
+	.in0(in_ports[2:0]),                       // ports = gen_mra.py PORTS: IN0, DSW1, COM0-COM5
+	.dsw1(in_ports[15:8]),
+	.com0(in_ports[19:16]),
+	.com1(in_ports[27:24]),
+	.com2(in_ports[35:32]),
+	.com3(in_ports[43:40]),
+	.com4(in_ports[51:48]),
+	.com5(in_ports[59:56]),
+
+	.video_hsync(hs),
+	.video_vsync(vs),
+	.video_vblank(vblank),
+	.video_hblank(hblank),
+	.ce_pix(bd_ce),
+	.video_r(r),
+	.video_g(g),
+	.video_b(b),
+
+	.sound_l(audio_l),
+	.sound_r(audio_r),
+
+	.ioctl_addr(ioctl_addr),
+	.ioctl_data(ioctl_dout),
+	.ioctl_wr(ioctl_wr),
+	.ioctl_index(ioctl_index),
+
+	.hs_access(hs_access),
+	.hs_address(hs_address),
+	.hs_data_in(hs_data_in),
+	.hs_data_out(hs_data_out),
+	.hs_write(hs_write_enable)
+);
+
+hiscore #(
+	.HS_ADDRESSWIDTH(16),
+	.CFG_ADDRESSWIDTH(3),
+	.CFG_LENGTHWIDTH(2)
+) hi (
+	.*,
+	.clk(CLK_12M),
+	.paused(pause_cpu),
+	.autosave(status[27]),
+	.ram_address(hs_address),
+	.data_from_ram(hs_data_out),
+	.data_to_ram(hs_data_in),
+	.data_from_hps(ioctl_dout),
+	.data_to_hps(ioctl_din),
+	.ram_write(hs_write_enable),
+	.ram_intent_read(hs_access_read),
+	.ram_intent_write(hs_access_write),
+	.pause_cpu(hs_pause),
+	.configured(hs_configured)
+);
+
+/////////////////////////////  Video  /////////////////////////////
+
 wire [23:0] rgb_out;
 pause #(8,8,8,10) pause
 (
@@ -571,13 +658,8 @@ pause #(8,8,8,10) pause
 	.options(~status[26:25])
 );
 
-wire hs, vs;
-wire [7:0] r, g, b;
-wire bd_ce;
+// board pixels (CLK_12M) and the artwork download cross to CLK_40M
 wire ce_pix;
-
-wire  [7:0] av_r, av_g, av_b;
-wire        av_hs, av_vs, av_hbl, av_vbl;
 wire [27:0] v_px;
 wire        a_wr;
 wire [26:0] a_addr;
@@ -591,6 +673,8 @@ art_xclk #(.IDX(8'd5), .VW(28)) art_xclk
 	.ioctl_wait(art_ioctl_wait), .a_wr(a_wr), .a_addr(a_addr), .a_dout(a_dout), .art_wait(art_wait)
 );
 
+wire  [7:0] av_r, av_g, av_b;
+wire        av_hs, av_vs, av_hbl, av_vbl;
 wire        art_run, art_ddr;
 wire [31:0] art_fb_base;
 wire  [7:0] art_burstcnt, art_be;
@@ -601,7 +685,7 @@ artwork #(.IDX(8'd5)) artwork
 (
 	.clk(CLK_40M),
 	.sel({1'b0, status[50:48]}), .layer_off({status[56], status[53:51]}), .side_off(status[54]), .zoom(status[55]),
-	.crt_flip(status[22]), .hdmi_flip(status[11]), .turn(status[12]), .avail(art_avail),
+	.crt_flip(status[22]), .hdmi_flip(1'b0), .turn(status[12]), .avail(art_avail),
 	.hdmi_w(HDMI_WIDTH), .hdmi_h(HDMI_HEIGHT),
 	.ioctl_download(ioctl_download), .ioctl_index(ioctl_index), .ioctl_wr(a_wr),
 	.ioctl_addr(a_addr), .ioctl_dout(a_dout), .ioctl_wait(art_wait),
@@ -616,9 +700,10 @@ artwork #(.IDX(8'd5)) artwork
 );
 assign art_fb = art_run & ~direct_video;
 
+// vertical game: the frame buffer turns it unless Orientation = Horz; Flip Screen is the board's own mirror, not this one
 wire rotate_ccw = 1;
 wire no_rotate = status[12] | direct_video;
-wire flip = status[11] | ~no_rotate;
+wire flip       = ~no_rotate;
 wire        sr_fb_en, sr_clk, sr_rd, sr_we;
 wire  [4:0] sr_fb_format;
 wire [11:0] sr_fb_w, sr_fb_h;
@@ -653,92 +738,13 @@ assign DDRAM_RD       = art_ddr ? art_rd : sr_rd;
 arcade_video #(256,24) arcade_video
 (
 	.*,
-
 	.clk_video(CLK_40M),
-
 	.RGB_in({av_r, av_g, av_b}),
 	.HBlank(av_hbl),
 	.VBlank(av_vbl),
 	.HSync(av_hs),
 	.VSync(av_vs),
-
 	.fx(status[17:15])
-);
-
-arabian_dispatcher arabian_inst
-(
-	.reset(~reset),
-
-	.clk_12m(CLK_12M),
-
-	.in0(in_ports[2:0]),                       // ports = gen_mra.py PORTS: IN0, DSW1, COM0-COM5
-	.dsw1(in_ports[15:8]),
-
-	.com0(in_ports[19:16]),
-	.com1(in_ports[27:24]),
-	.com2(in_ports[35:32]),
-	.com3(in_ports[43:40]),
-	.com4(in_ports[51:48]),
-	.com5(in_ports[59:56]),
-
-	.video_hsync(hs),
-	.video_vsync(vs),
-	.video_vblank(vblank),
-	.video_hblank(hblank),
-	.ce_pix(bd_ce),
-
-	.video_r(r),
-	.video_g(g),
-	.video_b(b),
-
-	.sound_l(audio_l),
-	.sound_r(audio_r),
-
-	.ioctl_addr(ioctl_addr),
-	.ioctl_data(ioctl_dout),
-	.ioctl_wr(ioctl_wr),
-	.ioctl_index(ioctl_index),
-
-	.pause(pause_cpu),
-	.crt_flip(status[22]),
-
-	.hs_access(hs_access),
-	.hs_address(hs_address),
-	.hs_data_in(hs_data_in),
-	.hs_data_out(hs_data_out),
-	.hs_write(hs_write_enable)
-);
-
-wire [15:0] hs_address;
-wire  [7:0] hs_data_in;
-wire  [7:0] hs_data_out;
-wire        hs_write_enable;
-wire        hs_access_read;
-wire        hs_access_write;
-wire        hs_pause;
-wire        hs_configured;
-
-wire        hs_access = hs_access_read | hs_access_write;
-
-hiscore #(
-	.HS_ADDRESSWIDTH(16),
-	.CFG_ADDRESSWIDTH(3),
-	.CFG_LENGTHWIDTH(2)
-) hi (
-	.*,
-	.clk(CLK_12M),
-	.paused(pause_cpu),
-	.autosave(status[27]),
-	.ram_address(hs_address),
-	.data_from_ram(hs_data_out),
-	.data_to_ram(hs_data_in),
-	.data_from_hps(ioctl_dout),
-	.data_to_hps(ioctl_din),
-	.ram_write(hs_write_enable),
-	.ram_intent_read(hs_access_read),
-	.ram_intent_write(hs_access_write),
-	.pause_cpu(hs_pause),
-	.configured(hs_configured)
 );
 
 endmodule
